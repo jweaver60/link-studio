@@ -15,7 +15,8 @@ assets under the Apache License 2.0:
 Copyright The MediaPipe Authors. MediaPipe is available from
 <https://github.com/google-ai-edge/mediapipe> under Apache-2.0. The model files were obtained from
 Google's public MediaPipe model storage. The Apache License is available at
-<https://www.apache.org/licenses/LICENSE-2.0>.
+<https://www.apache.org/licenses/LICENSE-2.0>. A copy of the full Apache License 2.0 text is
+included in this repository at `licenses/Apache-2.0.txt`.
 
 ## Optional Whisper model
 
