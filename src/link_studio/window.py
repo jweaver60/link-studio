@@ -966,6 +966,18 @@ class LinkStudioWindow(Adw.ApplicationWindow):
         )
         self._spin_row(
             advanced,
+            "segmentation_interval",
+            "Mask update interval",
+            2,
+            1,
+            6,
+            1,
+            self._segmentation_interval_changed,
+            subtitle="Frames between person mask updates. Higher is cheaper but lags more.",
+            unit="frames",
+        )
+        self._spin_row(
+            advanced,
             "effect_intensity",
             "Intensity",
             55,
@@ -1722,6 +1734,10 @@ class LinkStudioWindow(Adw.ApplicationWindow):
         model = models[min(selected, len(models) - 1)]
         self.preview.processor.reset_analysis()
         self.preview.set_effects(person_model=model)
+
+    def _segmentation_interval_changed(self, value: int) -> None:
+        self.preview.processor.reset_analysis()
+        self.preview.set_effects(segmentation_interval=value)
 
     def _background_color_changed(self, button: Gtk.ColorDialogButton) -> None:
         if not self._updating:
@@ -2914,6 +2930,7 @@ class LinkStudioWindow(Adw.ApplicationWindow):
                         "orientation": software.get("orientation", "identity"),
                         "effect_mode": software.get("mode", "none"),
                         "person_model": software.get("person_model", "landscape"),
+                        "segmentation_interval": software.get("segmentation_interval", 2),
                         "effect_intensity": software.get("intensity", 55),
                         "key_tolerance": software.get("key_tolerance", 70),
                     }
