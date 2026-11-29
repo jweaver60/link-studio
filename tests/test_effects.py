@@ -142,6 +142,27 @@ class EffectProcessorTests(unittest.TestCase):
                 self.assertEqual(len(result[3]), len(data))
                 self.assertEqual(result[4], 123)
 
+    def test_background_blur_on_downscaled_frame_matches_full_resolution_blur(self):
+        width, height = 640, 360
+        rng = np.random.default_rng(7)
+        image = rng.integers(0, 256, (height, width, 3), dtype=np.uint8)
+        # Low-frequency scene, as in camera footage.
+        image = cv2.GaussianBlur(image, (0, 0), sigmaX=3)
+        for mode, base_sigma in (("background_blur", 8), ("bokeh", 18)):
+            with self.subTest(mode=mode):
+                processor = EffectProcessor()
+                processor._runtime = (cv2, None, np)
+                processor._segment = lambda frame: np.zeros((*frame.shape[:2], 1), np.float32)
+                processor.update(mode=mode, intensity=100)
+
+                result = processor._apply_background_effect(image, processor._settings)
+
+                reference = cv2.GaussianBlur(image, (0, 0), sigmaX=base_sigma)
+                if mode == "bokeh":
+                    reference = cv2.convertScaleAbs(reference, alpha=0.88, beta=-2)
+                mean_error = np.abs(result.astype(np.float32) - reference.astype(np.float32)).mean()
+                self.assertLess(mean_error, 1.0)
+
     def test_active_effects_always_receive_a_writable_contiguous_frame(self):
         processor = EffectProcessor()
         processor._runtime = (cv2, None, np)
