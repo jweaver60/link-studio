@@ -86,6 +86,7 @@ _DROPDOWN_VALUES: dict[str, tuple[object, ...]] = {
         "smart_whiteboard",
     ),
     "audio_mode": ("voice_focus", "voice_suppression", "music_balance"),
+    "person_model": ("landscape", "standard"),
 }
 
 
@@ -954,6 +955,15 @@ class LinkStudioWindow(Adw.ApplicationWindow):
             0,
             self._effect_mode_changed,
         )
+        self._combo_row(
+            advanced,
+            "person_model",
+            "Person model",
+            ["Landscape (sharper)", "Standard"],
+            0,
+            self._person_model_changed,
+            subtitle="Used by background blur and natural bokeh.",
+        )
         self._spin_row(
             advanced,
             "effect_intensity",
@@ -1706,6 +1716,12 @@ class LinkStudioWindow(Adw.ApplicationWindow):
         self._toast(
             f"{mode.replace('_', ' ').title()} {'enabled' if mode != 'none' else 'disabled'}"
         )
+
+    def _person_model_changed(self, selected: int) -> None:
+        models = ["landscape", "standard"]
+        model = models[min(selected, len(models) - 1)]
+        self.preview.processor.reset_analysis()
+        self.preview.set_effects(person_model=model)
 
     def _background_color_changed(self, button: Gtk.ColorDialogButton) -> None:
         if not self._updating:
@@ -2897,6 +2913,7 @@ class LinkStudioWindow(Adw.ApplicationWindow):
                     {
                         "orientation": software.get("orientation", "identity"),
                         "effect_mode": software.get("mode", "none"),
+                        "person_model": software.get("person_model", "landscape"),
                         "effect_intensity": software.get("intensity", 55),
                         "key_tolerance": software.get("key_tolerance", 70),
                     }

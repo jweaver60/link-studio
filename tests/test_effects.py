@@ -118,6 +118,100 @@ class EffectProcessorTests(unittest.TestCase):
         self.assertTrue(np.all(first == (255, 0, 0)))
         self.assertTrue(np.all(second == (0, 255, 0)))
 
+    def test_person_model_defaults_to_landscape_with_two_frame_interval(self):
+        processor = EffectProcessor()
+        self.assertEqual(processor.settings.person_model, "landscape")
+        self.assertEqual(processor.settings.segmentation_interval, 2)
+
+    def test_person_model_and_interval_are_validated(self):
+        processor = EffectProcessor()
+        with self.assertRaisesRegex(ValueError, "unsupported person model"):
+            processor.update(person_model="giant")
+        with self.assertRaisesRegex(ValueError, "segmentation interval"):
+            processor.update(segmentation_interval=0)
+        with self.assertRaisesRegex(ValueError, "segmentation interval"):
+            processor.update(segmentation_interval=7)
+        with self.assertRaisesRegex(ValueError, "segmentation interval"):
+            processor.update(segmentation_interval=True)
+        settings = processor.update(person_model="standard", segmentation_interval=3)
+        self.assertEqual((settings.person_model, settings.segmentation_interval), ("standard", 3))
+
+    def test_each_person_model_loads_its_own_asset(self):
+        processor = EffectProcessor()
+        loaded = []
+
+        class _Options:
+            def __init__(self, base_options, **_kwargs):
+                self.base_options = base_options
+
+        class _Segmenter:
+            @staticmethod
+            def create_from_options(options):
+                loaded.append(Path(options.base_options.model_asset_path).name)
+                return _FakeSegmenter()
+
+        mp = type(
+            "FakeMediaPipe",
+            (_FakeMediaPipe,),
+            {
+                "tasks": type(
+                    "Tasks",
+                    (),
+                    {
+                        "vision": type(
+                            "Vision",
+                            (),
+                            {
+                                "ImageSegmenterOptions": _Options,
+                                "ImageSegmenter": _Segmenter,
+                                "RunningMode": type("Running", (), {"VIDEO": 2}),
+                            },
+                        ),
+                        "BaseOptions": staticmethod(
+                            lambda model_asset_path: type(
+                                "Base", (), {"model_asset_path": model_asset_path}
+                            )()
+                        ),
+                    },
+                )
+            },
+        )
+        processor._runtime = (cv2, mp, np)
+        processor._ensure_segmenter("landscape")
+        processor._ensure_segmenter("standard")
+        processor._ensure_segmenter("landscape")
+        self.assertEqual(loaded, ["selfie_segmenter_landscape.tflite", "selfie_segmenter.tflite"])
+        self.assertEqual(set(processor._segmenters), {"landscape", "standard"})
+
+    def test_model_switch_discards_the_cached_mask(self):
+        processor = EffectProcessor()
+        processor._runtime = (cv2, _FakeMediaPipe, np)
+        processor._segmenter = _FakeSegmenter()
+        image = np.zeros((24, 32, 3), dtype=np.uint8)
+        processor._frame_number = 1
+        processor._segment(image)
+        self.assertIsNotNone(processor._last_mask)
+        processor.update(person_model="standard")
+        self.assertIsNone(processor._last_mask)
+
+    def test_segmentation_interval_controls_inference_cadence(self):
+        processor = EffectProcessor()
+        processor._runtime = (cv2, _FakeMediaPipe, np)
+        calls = []
+
+        class _CountingSegmenter(_FakeSegmenter):
+            def segment_for_video(self, image, timestamp):
+                calls.append(processor._frame_number)
+                return super().segment_for_video(image, timestamp)
+
+        processor._segmenter = _CountingSegmenter()
+        processor.update(segmentation_interval=4)
+        image = np.zeros((24, 32, 3), dtype=np.uint8)
+        for frame in range(1, 10):
+            processor._frame_number = frame
+            processor._segment(image)
+        self.assertEqual(calls, [1, 5, 9])
+
     def test_whiteboard_threshold_counts_pixels_not_color_channels(self):
         image = np.zeros((100, 200, 3), dtype=np.uint8)
         self.assertAlmostEqual(whiteboard_min_area(image), 700)
