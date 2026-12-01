@@ -9,7 +9,7 @@ description = "Native Linux controller for Insta360 Link webcams"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
-license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "licenses/Apache-2.0.txt"]
 authors = [{ name = "Link Studio contributors" }]
 keywords = ["insta360", "webcam", "uvc", "v4l2", "gtk", "arch-linux"]
 classifiers = [

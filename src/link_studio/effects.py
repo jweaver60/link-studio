@@ -7,7 +7,7 @@ from contextlib import suppress
 from dataclasses import dataclass, replace
 from importlib.resources import files
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 Rect = tuple[float, float, float, float]
 
@@ -30,6 +30,8 @@ class EffectSettings:
     tracking_mode: str = "off"
     tracking_area: Rect = (0.0, 0.0, 1.0, 1.0)
     pause_areas: tuple[Rect, ...] = ()
+    person_model: str = "landscape"
+    segmentation_interval: int = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,13 +73,19 @@ class EffectProcessor:
     )
     BACKGROUND_BLUR_DOWNSCALE = 4
     TRACKING_MODES = frozenset({"off", "single", "group"})
+    # person model key -> (asset file, (width, height) of the model input)
+    PERSON_MODELS: ClassVar[dict[str, tuple[str, tuple[int, int]]]] = {
+        "standard": ("selfie_segmenter.tflite", (256, 256)),
+        "landscape": ("selfie_segmenter_landscape.tflite", (256, 144)),
+    }
+    SEGMENTATION_INTERVAL_RANGE = (1, 6)
 
     def __init__(self) -> None:
         self._settings = EffectSettings()
         self._lock = threading.RLock()
         self._tracking_callback: Callable[[TrackingTarget | None], None] | None = None
         self._runtime: tuple[Any, Any, Any] | None = None
-        self._segmenter: Any = None
+        self._segmenters: dict[str, Any] = {}
         self._landmarker: Any = None
         self._last_mask: Any = None
         self._last_faces: list[list[tuple[float, float]]] = []
@@ -113,10 +121,29 @@ class EffectProcessor:
                 raise ValueError(f"unsupported orientation: {candidate.orientation}")
             if candidate.tracking_mode not in self.TRACKING_MODES:
                 raise ValueError(f"unsupported tracking mode: {candidate.tracking_mode}")
+            if candidate.person_model not in self.PERSON_MODELS:
+                raise ValueError(f"unsupported person model: {candidate.person_model}")
+            low, high = self.SEGMENTATION_INTERVAL_RANGE
+            interval = candidate.segmentation_interval
+            if (
+                isinstance(interval, bool)
+                or not isinstance(interval, int)
+                or not low <= interval <= high
+            ):
+                raise ValueError(f"segmentation interval must be {low}..{high}")
             if not 0 <= candidate.intensity <= 100:
                 raise ValueError("effect intensity must be 0..100")
             if not 0 <= candidate.key_tolerance <= 255:
                 raise ValueError("key tolerance must be 0..255")
+            if (
+                candidate.person_model != self._settings.person_model
+                or candidate.segmentation_interval != self._settings.segmentation_interval
+            ):
+                # A mask from another model, or one cached at another cadence, must not
+                # be reused. The generation bump also discards in-flight inference results.
+                self._last_mask = None
+                self._last_segmentation_frame = -100
+                self._analysis_generation += 1
             self._settings = candidate
             return candidate
 
@@ -155,20 +182,42 @@ class EffectProcessor:
         self._runtime = (cv2, mp, np)
         return self._runtime
 
-    def _ensure_segmenter(self) -> Any:
-        if self._segmenter is not None:
-            return self._segmenter
+    @property
+    def _segmenter(self) -> Any:
+        """Segmenter of the active person model (kept for direct test access)."""
+
+        with self._lock:
+            return self._segmenters.get(self._settings.person_model)
+
+    @_segmenter.setter
+    def _segmenter(self, segmenter: Any) -> None:
+        with self._lock:
+            key = self._settings.person_model
+            if segmenter is None:
+                self._segmenters.pop(key, None)
+            else:
+                self._segmenters[key] = segmenter
+
+    def _ensure_segmenter(self, model_key: str) -> Any:
+        with self._lock:
+            segmenter = self._segmenters.get(model_key)
+        if segmenter is not None:
+            return segmenter
+        asset, _input_size = self.PERSON_MODELS[model_key]
+        model_path = self._model_path(asset)
+        if not Path(model_path).is_file():
+            raise EffectsError(f"person segmentation model is missing: {asset}")
         _cv2, mp, _np = self._load_runtime()
         options = mp.tasks.vision.ImageSegmenterOptions(
-            base_options=mp.tasks.BaseOptions(
-                model_asset_path=self._model_path("selfie_segmenter.tflite")
-            ),
+            base_options=mp.tasks.BaseOptions(model_asset_path=model_path),
             running_mode=mp.tasks.vision.RunningMode.VIDEO,
             output_confidence_masks=True,
             output_category_mask=False,
         )
-        self._segmenter = mp.tasks.vision.ImageSegmenter.create_from_options(options)
-        return self._segmenter
+        segmenter = mp.tasks.vision.ImageSegmenter.create_from_options(options)
+        with self._lock:
+            self._segmenters[model_key] = segmenter
+        return segmenter
 
     def _ensure_landmarker(self) -> Any:
         if self._landmarker is not None:
@@ -195,10 +244,12 @@ class EffectProcessor:
     def _segment(self, image: Any) -> Any:
         cv2, mp, np = self._load_runtime()
         with self._lock:
+            person_model = self._settings.person_model
+            interval = self._settings.segmentation_interval
             mask = self._last_mask
             last_frame = self._last_segmentation_frame
             generation = self._analysis_generation
-        if self._frame_number - last_frame >= 2 or mask is None:
+        if self._frame_number - last_frame >= interval or mask is None:
             inference = image
             if image.shape[1] > 960:
                 scale = 960 / image.shape[1]
@@ -207,7 +258,7 @@ class EffectProcessor:
                     (960, max(1, round(image.shape[0] * scale))),
                     interpolation=cv2.INTER_AREA,
                 )
-            result = self._ensure_segmenter().segment_for_video(
+            result = self._ensure_segmenter(person_model).segment_for_video(
                 mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(inference)),
                 self._next_timestamp(),
             )
@@ -547,9 +598,11 @@ class EffectProcessor:
         return output_width, output_height, output_stride, image.tobytes(), pts
 
     def close(self) -> None:
-        for runtime in (self._segmenter, self._landmarker):
+        with self._lock:
+            segmenters = list(self._segmenters.values())
+            self._segmenters.clear()
+        for runtime in (*segmenters, self._landmarker):
             if runtime is not None:
                 with suppress(Exception):
                     runtime.close()
-        self._segmenter = None
         self._landmarker = None

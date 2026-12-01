@@ -2,18 +2,21 @@
 
 ## MediaPipe Tasks and model assets
 
-Link Studio uses the MediaPipe Tasks Python runtime and redistributes two Google MediaPipe model
+Link Studio uses the MediaPipe Tasks Python runtime and redistributes three Google MediaPipe model
 assets under the Apache License 2.0:
 
-- `models/selfie_segmenter.tflite`, SHA-256
+- `models/selfie_segmenter.tflite` (256x256 person segmenter), SHA-256
   `191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b`
+- `models/selfie_segmenter_landscape.tflite` (256x144 person segmenter, the default), SHA-256
+  `490e9ea734313e0de10fa0cd9e3c6133e36ea4db2b7a49bde9ef019f72796b8e`
 - `models/face_landmarker.task`, SHA-256
   `64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff`
 
 Copyright The MediaPipe Authors. MediaPipe is available from
 <https://github.com/google-ai-edge/mediapipe> under Apache-2.0. The model files were obtained from
 Google's public MediaPipe model storage. The Apache License is available at
-<https://www.apache.org/licenses/LICENSE-2.0>.
+<https://www.apache.org/licenses/LICENSE-2.0>. A copy of the full Apache License 2.0 text is
+included in this repository at `licenses/Apache-2.0.txt`.
 
 ## Optional Whisper model
 
