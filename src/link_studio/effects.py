@@ -69,6 +69,7 @@ class EffectProcessor:
     ORIENTATIONS = frozenset(
         {"identity", "vertical_flip", "rotate_right", "rotate_left", "rotate_180"}
     )
+    BACKGROUND_BLUR_DOWNSCALE = 4
     TRACKING_MODES = frozenset({"off", "single", "group"})
 
     def __init__(self) -> None:
@@ -299,7 +300,17 @@ class EffectProcessor:
             background = self._background(image, settings)
         else:
             sigma = (8 if settings.mode == "background_blur" else 18) * strength
-            background = cv2.GaussianBlur(image, (0, 0), sigmaX=max(0.5, sigma))
+            # Blur a downscaled copy: the background is low-frequency, so this matches
+            # the full-resolution result closely at a fraction of the cost.
+            height, width = image.shape[:2]
+            scale = self.BACKGROUND_BLUR_DOWNSCALE
+            small = cv2.resize(
+                image,
+                (max(1, width // scale), max(1, height // scale)),
+                interpolation=cv2.INTER_AREA,
+            )
+            small = cv2.GaussianBlur(small, (0, 0), sigmaX=max(0.5, sigma / scale))
+            background = cv2.resize(small, (width, height), interpolation=cv2.INTER_LINEAR)
             if settings.mode == "bokeh":
                 background = cv2.convertScaleAbs(background, alpha=0.88, beta=-2)
         return self._composite(image, background, mask)
