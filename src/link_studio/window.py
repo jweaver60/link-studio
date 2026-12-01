@@ -89,6 +89,15 @@ _DROPDOWN_VALUES: dict[str, tuple[object, ...]] = {
 }
 
 
+def should_start_virtual_camera(pending: bool, frame_present: bool, preset_busy: bool) -> bool:
+    """Return True when the one-time virtual camera autostart may fire.
+
+    The autostart waits for the first preview frame and for the startup default preset
+    job to finish, because applying a preset can stop the virtual camera (orientation).
+    """
+    return pending and frame_present and not preset_busy
+
+
 def control_dropdown_index(key: str, value: object) -> int | None:
     choices = _DROPDOWN_VALUES.get(key)
     if not choices:
@@ -134,7 +143,13 @@ def _downloads_dir() -> Path:
 
 
 class LinkStudioWindow(Adw.ApplicationWindow):
-    def __init__(self, application: Adw.Application, camera: Camera, start_preview: bool = True):
+    def __init__(
+        self,
+        application: Adw.Application,
+        camera: Camera,
+        start_preview: bool = True,
+        start_virtual_camera: bool = False,
+    ):
         super().__init__(
             application=application,
             title=APP_NAME,
@@ -148,6 +163,8 @@ class LinkStudioWindow(Adw.ApplicationWindow):
         self.recorder: Recorder | None = None
         self.virtual_camera: VirtualCameraPublisher | None = None
         self.virtual_devices = discover_virtual_camera_devices()
+        self._start_virtual_camera_pending = start_virtual_camera
+        self._startup_preset_busy = False
         self.capture_formats = discover_capture_formats(camera.device.path)
         self._stream_resolutions = sorted(
             self.capture_formats,
@@ -202,6 +219,8 @@ class LinkStudioWindow(Adw.ApplicationWindow):
         if start_preview:
             GLib.idle_add(self._activate_preview)
         if self.presets.default_index is not None:
+            # The startup default preset must finish before the virtual camera is started.
+            self._startup_preset_busy = True
             GLib.timeout_add(1200 if start_preview else 100, self._apply_default_preset)
 
     # ------------------------------------------------------------------ UI
@@ -2172,6 +2191,7 @@ class LinkStudioWindow(Adw.ApplicationWindow):
         frame = self.preview.take_latest()
         if frame:
             self.latest_frame = frame
+            self._maybe_start_virtual_camera()
             texture = Gdk.MemoryTexture.new(
                 frame.width,
                 frame.height,
@@ -2779,7 +2799,38 @@ class LinkStudioWindow(Adw.ApplicationWindow):
     def _apply_default_preset(self) -> bool:
         index = self.presets.default_index
         if index is not None and 0 <= index < len(self.presets.presets):
-            self._apply_preset(index, startup=True)
+            self._apply_preset(index, startup=True, on_done=self._startup_preset_finished)
+        else:
+            self._startup_preset_finished()
+        return False
+
+    def _startup_preset_finished(self) -> None:
+        self._startup_preset_busy = False
+        self._maybe_start_virtual_camera()
+
+    def _maybe_start_virtual_camera(self) -> None:
+        if should_start_virtual_camera(
+            self._start_virtual_camera_pending,
+            self.latest_frame is not None,
+            self._startup_preset_busy,
+        ):
+            # Disarm before scheduling so the autostart fires at most once.
+            self._start_virtual_camera_pending = False
+            GLib.idle_add(self._start_virtual_camera_once)
+
+    def _start_virtual_camera_once(self) -> bool:
+        if self.virtual_camera is not None:
+            return False
+        if not self.virtual_devices:
+            self._toast("Virtual camera device not found; run link-studio-setup-virtual-camera")
+            return False
+        # _set_virtual_camera ignores calls under the _updating guard, so enable it directly
+        # and mirror the state on the switch without re-triggering the handler.
+        self._set_virtual_camera(True)
+        if self.virtual_camera is not None:
+            self._updating = True
+            self.virtual_camera_switch.set_active(True)
+            self._updating = False
         return False
 
     @staticmethod
@@ -2810,7 +2861,12 @@ class LinkStudioWindow(Adw.ApplicationWindow):
         effect_label = "" if effect == "none" else f" · {str(effect).replace('_', ' ').title()}"
         return f"{mode} · {zoom}% zoom{effect_label}"
 
-    def _apply_preset(self, index: int, startup: bool = False) -> None:
+    def _apply_preset(
+        self,
+        index: int,
+        startup: bool = False,
+        on_done: Callable[[], None] | None = None,
+    ) -> None:
         preset = self.presets.presets[index]
         software = preset.values.get("software_effects")
         if isinstance(software, dict):
@@ -2910,7 +2966,19 @@ class LinkStudioWindow(Adw.ApplicationWindow):
             if startup
             else f"Applied preset “{preset.name}”"
         )
-        self._submit(message, operation, on_success=success)
+
+        def finished(result: tuple[str, dict[str, Any]]) -> None:
+            try:
+                success(result)
+            finally:
+                if on_done:
+                    on_done()
+
+        def failed(_exc: Exception) -> None:
+            if on_done:
+                on_done()
+
+        self._submit(message, operation, on_success=finished, on_error=failed)
 
     def _delete_preset_dialog(self, index: int) -> None:
         preset = self.presets.presets[index]

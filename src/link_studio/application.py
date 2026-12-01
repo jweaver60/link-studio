@@ -25,11 +25,13 @@ class LinkStudioApplication(Adw.Application):
         start_preview: bool = True,
         portal_connection: Gio.DBusConnection | None = None,
         portal_identity_error: str | None = None,
+        virtual_camera: bool = False,
     ):
         configure_logging()
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
         self.device_path = device_path
         self.start_preview = start_preview
+        self.virtual_camera = virtual_camera
         self.window = None
         self.global_shortcuts = GlobalShortcutPortal(
             self._global_shortcut_activated, self._global_shortcut_status
@@ -92,7 +94,12 @@ class LinkStudioApplication(Adw.Application):
 
         from .window import LinkStudioWindow
 
-        self.window = LinkStudioWindow(self, camera, start_preview=self.start_preview)
+        self.window = LinkStudioWindow(
+            self,
+            camera,
+            start_preview=self.start_preview,
+            start_virtual_camera=self.virtual_camera,
+        )
         LOGGER.info("Opened %s at %s", selected.model, selected.path)
         self.window.present()
         if self.global_shortcuts.settings.enabled:

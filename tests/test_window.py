@@ -8,7 +8,12 @@ from link_studio.constants import ANTI_FLICKER_LABELS, TRACKING_SPEED_MAX
 from link_studio.effects import EffectSettings
 from link_studio.geometry import contained_rect, frame_region_from_drag
 from link_studio.presets import Preset
-from link_studio.window import LinkStudioWindow, _start_camera_drain, control_dropdown_index
+from link_studio.window import (
+    LinkStudioWindow,
+    _start_camera_drain,
+    control_dropdown_index,
+    should_start_virtual_camera,
+)
 
 
 class _FakeSwitch:
@@ -125,6 +130,20 @@ def _immediate_submit(_message, operation, on_success=None, **_kwargs):
     result = operation()
     if on_success:
         on_success(result)
+
+
+class VirtualCameraAutostartDecisionTests(unittest.TestCase):
+    def test_starts_only_once_a_frame_exists_and_no_preset_is_busy(self):
+        self.assertTrue(should_start_virtual_camera(True, True, False))
+
+    def test_waits_for_the_first_frame(self):
+        self.assertFalse(should_start_virtual_camera(True, False, False))
+
+    def test_waits_for_the_startup_preset_to_finish(self):
+        self.assertFalse(should_start_virtual_camera(True, True, True))
+
+    def test_never_fires_when_not_requested(self):
+        self.assertFalse(should_start_virtual_camera(False, True, False))
 
 
 class WindowRegressionTests(unittest.TestCase):

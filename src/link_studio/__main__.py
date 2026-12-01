@@ -32,7 +32,7 @@ def _diagnose(device_path: str | None) -> int:
     return 0 if devices else 2
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Native Linux controller for Insta360 Link webcams"
     )
@@ -44,7 +44,16 @@ def main(argv: list[str] | None = None) -> int:
         help="print a read-only JSON device/theme report and exit",
     )
     parser.add_argument("--no-preview", action="store_true", help="launch without opening video")
-    args = parser.parse_args(argv)
+    parser.add_argument(
+        "--virtual-camera",
+        action="store_true",
+        help="start the processed virtual camera once the preview is running",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
 
     if args.diagnose:
         return _diagnose(args.device)
@@ -61,6 +70,7 @@ def main(argv: list[str] | None = None) -> int:
         start_preview=not args.no_preview,
         portal_connection=portal_connection,
         portal_identity_error=portal_identity_error,
+        virtual_camera=args.virtual_camera,
     )
     return application.run([sys.argv[0]])
 
