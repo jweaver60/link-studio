@@ -164,6 +164,9 @@ class LinkStudioWindow(Adw.ApplicationWindow):
         self.virtual_camera: VirtualCameraPublisher | None = None
         self.virtual_devices = discover_virtual_camera_devices()
         self._start_virtual_camera_pending = start_virtual_camera
+        # Set when the preview stops while the virtual camera is live, so the camera
+        # comes back automatically once the preview restarts.
+        self._resume_virtual_camera = False
         self._startup_preset_busy = False
         self.capture_formats = discover_capture_formats(camera.device.path)
         self._stream_resolutions = sorted(
@@ -2098,6 +2101,9 @@ class LinkStudioWindow(Adw.ApplicationWindow):
             try:
                 self.preview.start()
                 self._start_preview_poll()
+                if self._resume_virtual_camera:
+                    self._resume_virtual_camera = False
+                    self._start_virtual_camera_pending = True
                 button.set_icon_name("media-playback-stop-symbolic")
                 self.preview_placeholder_label.set_label("Starting preview…")
                 self.preview_status.set_label(self.preview.output_label)
@@ -2160,6 +2166,9 @@ class LinkStudioWindow(Adw.ApplicationWindow):
 
     def _set_preview_stopped_ui(self, status: str, placeholder: str) -> None:
         # Keep this outside the preview-toggle update guard so the consumer handlers run.
+        # Record the live camera before stopping it, so it can resume with the preview.
+        if getattr(self, "virtual_camera", None) is not None:
+            self._resume_virtual_camera = True
         self._stop_frame_consumers()
         self.latest_frame = None
         self.picture.set_paintable(None)

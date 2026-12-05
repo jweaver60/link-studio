@@ -146,6 +146,64 @@ class VirtualCameraAutostartDecisionTests(unittest.TestCase):
         self.assertFalse(should_start_virtual_camera(False, True, False))
 
 
+class VirtualCameraResumeAfterPreviewTests(unittest.TestCase):
+    def _window(self, virtual_camera):
+        return SimpleNamespace(
+            _start_virtual_camera_pending=False,
+            _resume_virtual_camera=False,
+            virtual_camera=virtual_camera,
+            preview=Mock(running=True),
+            _stop_frame_consumers=Mock(),
+            _start_preview_poll=Mock(),
+            _stop_preview_poll=Mock(),
+            _toast=Mock(),
+            preview_placeholder=Mock(),
+            preview_placeholder_label=Mock(),
+            preview_status=Mock(),
+            compact_status=Mock(),
+            picture=Mock(),
+            latest_frame=None,
+            _updating=False,
+            preview_toggle=Mock(),
+            _set_preview_stopped_ui=Mock(),
+        )
+
+    def test_stopping_preview_remembers_a_live_virtual_camera(self):
+        window = self._window(virtual_camera=Mock())
+
+        LinkStudioWindow._set_preview_stopped_ui(window, "Ready", "Preview is off")
+
+        self.assertTrue(window._resume_virtual_camera)
+        window._stop_frame_consumers.assert_called_once_with()
+
+    def test_stopping_preview_without_virtual_camera_does_not_arm_resume(self):
+        window = self._window(virtual_camera=None)
+
+        LinkStudioWindow._set_preview_stopped_ui(window, "Ready", "Preview is off")
+
+        self.assertFalse(window._resume_virtual_camera)
+
+    def test_restarting_preview_rearms_virtual_camera_autostart_once(self):
+        window = self._window(virtual_camera=None)
+        window._resume_virtual_camera = True
+        window.preview.start = Mock()
+        button = Mock(get_active=Mock(return_value=True))
+
+        LinkStudioWindow._preview_toggled(window, button)
+
+        self.assertTrue(window._start_virtual_camera_pending)
+        self.assertFalse(window._resume_virtual_camera)
+
+    def test_restarting_preview_without_prior_camera_does_not_autostart(self):
+        window = self._window(virtual_camera=None)
+        window.preview.start = Mock()
+        button = Mock(get_active=Mock(return_value=True))
+
+        LinkStudioWindow._preview_toggled(window, button)
+
+        self.assertFalse(window._start_virtual_camera_pending)
+
+
 class WindowRegressionTests(unittest.TestCase):
     def test_camera_drain_returns_before_the_worker_and_closes_afterward(self):
         executor = _BlockingExecutor()
